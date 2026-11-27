@@ -140,22 +140,27 @@ export default function DashboardLayout({ title, subtitle, navigation, children 
         <SidebarContent className="px-3 py-5">
           <p className="px-3 pb-2 text-[11px] font-bold tracking-[.13em] text-white/45">القائمة الرئيسية</p>
           <SidebarMenu>
-            {navigation.map(item => {
-              const active = location === item.path || (item.path !== "/" && location.startsWith(`${item.path}/`));
-              return (
-                <SidebarMenuItem key={item.path}>
-                  <SidebarMenuButton
-                    isActive={active}
-                    onClick={() => setLocation(item.path)}
-                    className="h-11 rounded-xl px-3 text-white/75 hover:bg-white/10 hover:text-white data-[active=true]:bg-[#D8FFB6] data-[active=true]:font-bold data-[active=true]:text-[#0B4C46]"
-                    tooltip={item.label}
-                  >
-                    <item.icon className="h-[18px] w-[18px]" />
-                    <span>{item.label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
+            {(() => {
+              const bestMatchPath = navigation
+                .filter(nav => location === nav.path || (nav.path !== "/" && location.startsWith(`${nav.path}/`)))
+                .sort((a, b) => b.path.length - a.path.length)[0]?.path;
+              return navigation.map(item => {
+                const active = item.path === bestMatchPath;
+                return (
+                  <SidebarMenuItem key={item.path}>
+                    <SidebarMenuButton
+                      isActive={active}
+                      onClick={() => setLocation(item.path)}
+                      className="h-11 rounded-xl px-3 text-white/75 hover:bg-white/10 hover:text-white data-[active=true]:bg-[#D8FFB6] data-[active=true]:font-bold data-[active=true]:text-[#0B4C46]"
+                      tooltip={item.label}
+                    >
+                      <item.icon className="h-[18px] w-[18px]" />
+                      <span>{item.label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              });
+            })()}
           </SidebarMenu>
         </SidebarContent>
         <SidebarFooter className="border-t border-white/10 p-3">

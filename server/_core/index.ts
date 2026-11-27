@@ -62,6 +62,7 @@ export async function createApp() {
   app.use(
     helmet({
       frameguard: { action: "deny" },
+      referrerPolicy: { policy: "strict-origin-when-cross-origin" },
       contentSecurityPolicy: ENV.isProduction
         ? {
             directives: {
@@ -69,7 +70,13 @@ export async function createApp() {
               scriptSrc: ["'self'", "https://static.cloudflareinsights.com"],
               styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
               fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
-              imgSrc: ["'self'", "data:", "blob:"],
+              imgSrc: [
+                "'self'",
+                "data:",
+                "blob:",
+                "https://server.arcgisonline.com",
+                "https://*.tile.openstreetmap.org",
+              ],
               connectSrc: ["'self'", "https://cloudflareinsights.com"],
               mediaSrc: ["'self'", "blob:"],
               objectSrc: ["'none'"],

@@ -25,6 +25,8 @@ export const visits = mysqlTable("visits", {
   employeeRole: varchar("employeeRole", { length: 180 }).notNull(),
   phone: varchar("phone", { length: 32 }).notNull(),
   address: text("address").notNull(),
+  city: varchar("city", { length: 120 }),
+  district: varchar("district", { length: 120 }),
   visitPurpose: mysqlEnum("visitPurpose", visitPurposeValues).notNull(),
   report: text("report").notNull(),
   latitude: decimal("latitude", { precision: 10, scale: 7 }).notNull(),
@@ -36,6 +38,7 @@ export const visits = mysqlTable("visits", {
 }, table => [
   index("visits_representative_visited_idx").on(table.representativeId, table.visitedAt),
   index("visits_visited_idx").on(table.visitedAt),
+  index("visits_city_district_idx").on(table.city, table.district),
 ]);
 
 export const visitPhotos = mysqlTable("visitPhotos", {

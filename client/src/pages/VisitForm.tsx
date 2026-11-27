@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
 import {
@@ -18,21 +17,83 @@ import {
 } from "@/lib/visitOfflineQueue";
 import { formatShortDate, purposeLabels } from "@/lib/visits";
 import { representativeNavigation } from "@/lib/navigation";
-import { Building2, CheckCircle2, Clock3, ImagePlus, Loader2, LocateFixed, MapPin, Sparkles, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Building2,
+  Camera,
+  CheckCircle2,
+  Clock3,
+  FileText,
+  ImagePlus,
+  Loader2,
+  LocateFixed,
+  MapPin,
+  MoreHorizontal,
+  Navigation,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import React, { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 
 type PositionState = { latitude: number; longitude: number; accuracy: number } | null;
+
 const initialForm = {
   clientName: "",
   employeeName: "",
   employeeRole: "",
   phone: "",
   address: "",
+  city: "",
+  district: "",
   visitPurpose: "quote" as keyof typeof purposeLabels,
   report: "",
 };
+
+const PURPOSE_OPTIONS: Array<{
+  value: keyof typeof purposeLabels;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { value: "quote", label: purposeLabels.quote, icon: FileText },
+  { value: "follow_up", label: purposeLabels.follow_up, icon: RefreshCw },
+  { value: "complaint_follow_up", label: purposeLabels.complaint_follow_up, icon: AlertTriangle },
+  { value: "other", label: purposeLabels.other, icon: MoreHorizontal },
+];
+
+const QUICK_REPORT_SNIPPETS = [
+  "تم طلب عرض سعر",
+  "تم تسليم الكتالوج والتعريف بالمنتجات",
+  "العميل غير متواجد — يُعاد التواصل",
+  "تمت متابعة الطلب السابق بنجاح",
+  "طلب موعد لاحق مع الإدارة",
+] as const;
+
+function getAccuracyMeta(accuracy: number) {
+  const meters = Math.round(accuracy);
+  if (meters <= 50) {
+    return {
+      level: "good" as const,
+      text: `دقة ممتازة (${meters} م)`,
+      badgeClass: "border-0 bg-[#D8FFB6] text-[#0B4C46]",
+    };
+  }
+  if (meters <= 200) {
+    return {
+      level: "medium" as const,
+      text: `دقة متوسطة (${meters} م)`,
+      badgeClass: "border-0 bg-amber-200 text-amber-950",
+    };
+  }
+  return {
+    level: "weak" as const,
+    text: `دقة ضعيفة (${meters} م)`,
+    badgeClass: "border-0 bg-orange-200 text-orange-950",
+  };
+}
 
 function getDevelopmentPreviewPhotos() {
   if (!import.meta.env.DEV) return [];
@@ -92,19 +153,26 @@ export default function VisitForm() {
   const [position, setPosition] = useState<PositionState>(null);
   const [locating, setLocating] = useState(false);
   const [photos, setPhotos] = useState<string[]>(getDevelopmentPreviewPhotos);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [submittedVisitId, setSubmittedVisitId] = useState<number | null>(getDevelopmentSuccessPreview);
   const [previewTime, setPreviewTime] = useState(() => new Date());
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [autofilledClient, setAutofilledClient] = useState<string | null>(null);
+  const [gpsAutofilledMeta, setGpsAutofilledMeta] = useState(false);
 
   const dirtyRef = useRef(false);
+  const cityManuallyEditedRef = useRef(false);
+  const districtManuallyEditedRef = useRef(false);
+
   const lastPayloadRef = useRef<{
     clientName: string;
     employeeName: string;
     employeeRole: string;
     phone: string;
     address: string;
+    city?: string;
+    district?: string;
     visitPurpose: keyof typeof purposeLabels;
     report: string;
     latitude: number;
@@ -117,6 +185,38 @@ export default function VisitForm() {
     { query: form.clientName },
     { enabled: form.clientName.trim().length >= 1 && showSuggestions },
   );
+
+  // Resolve readable City / District / Address from GPS coordinates
+  const roundedLat = position ? Number(position.latitude.toFixed(4)) : 0;
+  const roundedLng = position ? Number(position.longitude.toFixed(4)) : 0;
+  const { data: resolvedLocation, isFetching: resolvingLocation } = trpc.visits.resolveLocation.useQuery(
+    { latitude: roundedLat, longitude: roundedLng },
+    {
+      enabled: Boolean(position),
+      staleTime: 5 * 60_000,
+      retry: false,
+    },
+  );
+
+  // Auto-fill city & district once from GPS unless rep manually edited them
+  useEffect(() => {
+    if (!resolvedLocation) return;
+    const nextCity = resolvedLocation.city;
+    const nextDistrict = resolvedLocation.district;
+    if (!nextCity && !nextDistrict) return;
+
+    setForm(prev => {
+      const shouldFillCity = Boolean(nextCity) && !cityManuallyEditedRef.current && !prev.city.trim();
+      const shouldFillDistrict = Boolean(nextDistrict) && !districtManuallyEditedRef.current && !prev.district.trim();
+      if (!shouldFillCity && !shouldFillDistrict) return prev;
+      setGpsAutofilledMeta(true);
+      return {
+        ...prev,
+        city: shouldFillCity ? nextCity ?? "" : prev.city,
+        district: shouldFillDistrict ? nextDistrict ?? "" : prev.district,
+      };
+    });
+  }, [resolvedLocation]);
 
   const createVisit = trpc.visits.create.useMutation({
     onSuccess: result => {
@@ -151,6 +251,8 @@ export default function VisitForm() {
         employeeRole: draft.employeeRole,
         phone: draft.phone,
         address: draft.address,
+        city: draft.city ?? "",
+        district: draft.district ?? "",
         visitPurpose: draft.visitPurpose,
         report: draft.report,
       });
@@ -204,7 +306,37 @@ export default function VisitForm() {
 
   function updateForm<K extends keyof typeof initialForm>(key: K, value: (typeof initialForm)[K]) {
     dirtyRef.current = true;
+    if (key === "city") {
+      cityManuallyEditedRef.current = true;
+      setGpsAutofilledMeta(false);
+    }
+    if (key === "district") {
+      districtManuallyEditedRef.current = true;
+      setGpsAutofilledMeta(false);
+    }
     setForm(prev => ({ ...prev, [key]: value }));
+  }
+
+  function applySuggestedAddress() {
+    if (!resolvedLocation?.formattedAddress) return;
+    dirtyRef.current = true;
+    setForm(prev => ({
+      ...prev,
+      address: resolvedLocation.formattedAddress || prev.address,
+      city: resolvedLocation.city || prev.city,
+      district: resolvedLocation.district || prev.district,
+    }));
+    toast.success("تمت تعبئة العنوان من موقعك الحالي.");
+  }
+
+  function appendQuickSnippet(snippet: string) {
+    dirtyRef.current = true;
+    setForm(prev => {
+      const current = prev.report.trim();
+      if (current.includes(snippet)) return prev;
+      const nextReport = current ? `${current}\n• ${snippet}` : snippet;
+      return { ...prev, report: nextReport };
+    });
   }
 
   function validateFormFields(): string | null {
@@ -233,7 +365,15 @@ export default function VisitForm() {
     }
 
     const payload = {
-      ...form,
+      clientName: form.clientName,
+      employeeName: form.employeeName,
+      employeeRole: form.employeeRole,
+      phone: form.phone,
+      address: form.address,
+      city: form.city.trim() || undefined,
+      district: form.district.trim() || undefined,
+      visitPurpose: form.visitPurpose,
+      report: form.report,
       latitude: effectivePosition.latitude,
       longitude: effectivePosition.longitude,
       locationAccuracy: effectivePosition.accuracy,
@@ -279,10 +419,22 @@ export default function VisitForm() {
     if (submittedVisitId) setLocation(`/reports/${submittedVisitId}`);
   };
 
+  const accuracyMeta = position ? getAccuracyMeta(position.accuracy) : null;
+  const readableLocation = [resolvedLocation?.city, resolvedLocation?.district ? `حي ${resolvedLocation.district}` : null]
+    .filter(Boolean)
+    .join(" — ");
+
+  const locationDisplayValue = readableLocation
+    ? readableLocation
+    : position
+      ? `${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)}`
+      : "بانتظار سماح الموقع";
+
   return (
     <DashboardLayout title="تقرير زيارة جديد" subtitle="أدخل تفاصيل الزيارة ثم أرسلها من موقعك" navigation={representativeNavigation}>
       <SubmissionSuccessDialog open={submittedVisitId !== null} reportId={submittedVisitId} onViewReport={viewSubmittedReport} />
       <form onSubmit={submit} className="mx-auto max-w-4xl space-y-5">
+        {/* Verified Field Metadata & Smart GPS Quality Banner */}
         <Card className="overflow-hidden border-0 bg-[#104946] text-white shadow-[0_18px_45px_-28px_rgba(16,73,70,.6)]">
           <CardContent className="flex flex-col gap-4 p-5 md:p-6">
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -291,14 +443,22 @@ export default function VisitForm() {
                   <MapPin className="h-5 w-5 text-[#D8FFB6]" />
                   <h2 className="font-bold">بيانات ميدانية موثّقة</h2>
                 </div>
-                <p className="mt-2 text-sm leading-6 text-white/65">
-                  البيانات أدناه للعرض فقط؛ وتُثبّت قيمها النهائية من النظام لحظة الإرسال.
+                <p className="mt-1.5 text-sm leading-6 text-white/65">
+                  يُحدَّد موقعك وتوقيت الزيارة تلقائياً وتُعرض في خريطة المتابعة الإدارية.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <Badge className={position ? "border-0 bg-[#D8FFB6] text-[#0B4C46]" : "border-0 bg-white/15 text-white"}>
-                  {position ? <CheckCircle2 className="ml-1 h-3.5 w-3.5" /> : <LocateFixed className="ml-1 h-3.5 w-3.5" />}
-                  {position ? `دقة تقريبية ${Math.round(position.accuracy)} م` : "جارٍ التحقق من الموقع"}
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className={accuracyMeta ? accuracyMeta.badgeClass : "border-0 bg-white/15 text-white"}>
+                  {accuracyMeta ? (
+                    accuracyMeta.level === "weak" ? (
+                      <AlertTriangle className="ml-1 h-3.5 w-3.5" />
+                    ) : (
+                      <CheckCircle2 className="ml-1 h-3.5 w-3.5" />
+                    )
+                  ) : (
+                    <LocateFixed className="ml-1 h-3.5 w-3.5" />
+                  )}
+                  {accuracyMeta ? accuracyMeta.text : "جارٍ التحقق من الموقع"}
                 </Badge>
                 <Button
                   type="button"
@@ -312,6 +472,16 @@ export default function VisitForm() {
                 </Button>
               </div>
             </div>
+
+            {accuracyMeta?.level === "weak" && (
+              <div className="flex items-center gap-2.5 rounded-xl border border-orange-300/40 bg-orange-500/20 px-3.5 py-2.5 text-xs font-medium text-orange-100">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-orange-200" />
+                <span>
+                  دقة الموقع الحالي ضعيفة نسبياً — يُفضل الضغط على «تحديث» قرب نافذة أو في مكان مفتوح لظهور الزيارة في موقعها الدقيق على الخريطة.
+                </span>
+              </div>
+            )}
+
             <div className="grid gap-3 md:grid-cols-3">
               <div className="space-y-1">
                 <Label className="text-xs text-white/65">التاريخ النظامي</Label>
@@ -330,10 +500,13 @@ export default function VisitForm() {
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs text-white/65">الموقع الحالي</Label>
+                <Label className="flex items-center justify-between text-xs text-white/65">
+                  <span>الموقع الحالي</span>
+                  {resolvingLocation && <Loader2 className="h-3 w-3 animate-spin text-[#D8FFB6]" />}
+                </Label>
                 <Input
                   readOnly
-                  value={position ? `${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)}` : "بانتظار سماح الموقع"}
+                  value={locationDisplayValue}
                   className="h-10 border-white/10 bg-white/10 text-white placeholder:text-white/50 focus-visible:ring-[#D8FFB6]"
                 />
               </div>
@@ -342,12 +515,14 @@ export default function VisitForm() {
         </Card>
 
         <section className="grid gap-5 lg:grid-cols-2">
+          {/* Section 1: Client & Location */}
           <Card className="border-[#DCE8E5] shadow-sm">
             <CardContent className="space-y-5 p-5 md:p-6">
               <div>
                 <p className="text-xs font-bold tracking-[.13em] text-[#35766E]">١ — جهة الزيارة</p>
-                <h2 className="mt-1 text-lg font-extrabold text-[#153D3A]">بيانات العميل</h2>
+                <h2 className="mt-1 text-lg font-extrabold text-[#153D3A]">بيانات العميل والموقع</h2>
               </div>
+
               <div className="relative space-y-2">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="clientName">اسم العميل</Label>
@@ -428,38 +603,101 @@ export default function VisitForm() {
                 )}
               </div>
 
+              {/* Auto-filled City & District (Editable) */}
               <div className="space-y-2">
-                <Label htmlFor="address">العنوان</Label>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-600">المدينة والحي (تظهر في خريطة الإدارة)</span>
+                  {gpsAutofilledMeta && (form.city || form.district) && (
+                    <Badge className="gap-1 border-teal-200 bg-teal-50 text-[10px] font-bold text-teal-800">
+                      <Navigation className="h-2.5 w-2.5" />
+                      مُعبّأ من GPS
+                    </Badge>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <Label htmlFor="city" className="text-xs text-slate-500">
+                      المدينة
+                    </Label>
+                    <Input
+                      id="city"
+                      value={form.city}
+                      onChange={e => updateForm("city", e.target.value)}
+                      placeholder="مثال: الرياض"
+                      className="h-9 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="district" className="text-xs text-slate-500">
+                      الحي
+                    </Label>
+                    <Input
+                      id="district"
+                      value={form.district}
+                      onChange={e => updateForm("district", e.target.value)}
+                      placeholder="مثال: العليا"
+                      className="h-9 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Address with One-Click Auto-Fill from GPS */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="address">العنوان</Label>
+                  {resolvedLocation?.formattedAddress && (
+                    <button
+                      type="button"
+                      onClick={applySuggestedAddress}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#E5F3EF] px-2.5 py-1 text-[11px] font-bold text-[#0D625B] transition-colors hover:bg-[#D4ECE5]"
+                    >
+                      <Navigation className="h-3 w-3" />
+                      <span>تعبئة من موقعي</span>
+                    </button>
+                  )}
+                </div>
                 <Textarea
                   id="address"
                   value={form.address}
                   onChange={e => updateForm("address", e.target.value)}
                   placeholder="المدينة، الحي، اسم الشارع أو وصف الموقع"
-                  className="min-h-25 resize-none"
+                  className="min-h-22 resize-none"
                   required
                 />
               </div>
+
+              {/* Enhancement 3: One-Tap Purpose Pills */}
               <div className="space-y-2">
-                <Label htmlFor="purpose">الغرض من الزيارة</Label>
-                <Select
-                  value={form.visitPurpose}
-                  onValueChange={value => updateForm("visitPurpose", value as keyof typeof purposeLabels)}
-                >
-                  <SelectTrigger id="purpose">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(purposeLabels).map(([value, label]) => (
-                      <SelectItem key={value} value={value}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label>الغرض من الزيارة</Label>
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="الغرض من الزيارة">
+                  {PURPOSE_OPTIONS.map(option => {
+                    const Icon = option.icon;
+                    const active = form.visitPurpose === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => updateForm("visitPurpose", option.value)}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-right text-xs font-bold transition-all ${
+                          active
+                            ? "border-[#104946] bg-[#104946] text-[#D8FFB6] shadow-sm"
+                            : "border-[#DCE8E5] bg-white text-[#153D3A] hover:border-[#0D756B] hover:bg-[#F4FAF8]"
+                        }`}
+                      >
+                        <Icon className={`h-4 w-4 shrink-0 ${active ? "text-[#D8FFB6]" : "text-[#0D756B]"}`} />
+                        <span>{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </CardContent>
           </Card>
 
+          {/* Section 2: Contact */}
           <Card className="border-[#DCE8E5] shadow-sm">
             <CardContent className="space-y-5 p-5 md:p-6">
               <div>
@@ -502,6 +740,7 @@ export default function VisitForm() {
           </Card>
         </section>
 
+        {/* Section 3: Report Summary with Quick Snippets */}
         <Card className="border-[#DCE8E5] shadow-sm">
           <CardContent className="space-y-4 p-5 md:p-6">
             <div className="flex items-start justify-between gap-4">
@@ -511,28 +750,73 @@ export default function VisitForm() {
               </div>
               <Clock3 className="h-5 w-5 text-[#78A7A0]" />
             </div>
+
+            {/* Enhancement 5: One-Tap Quick Report Snippets */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-slate-500">إضافة سريعة للتقرير (اضغط للإدراج):</p>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_REPORT_SNIPPETS.map(snippet => {
+                  const alreadyUsed = form.report.includes(snippet);
+                  return (
+                    <button
+                      key={snippet}
+                      type="button"
+                      onClick={() => appendQuickSnippet(snippet)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition-colors ${
+                        alreadyUsed
+                          ? "border-[#0D756B]/40 bg-[#E5F3EF] text-[#0D625B]"
+                          : "border-[#DCE8E5] bg-[#FAFCFC] text-slate-700 hover:border-[#0D756B] hover:bg-[#E5F3EF] hover:text-[#153D3A]"
+                      }`}
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>{snippet}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <Textarea
               value={form.report}
               onChange={e => updateForm("report", e.target.value)}
               placeholder="اذكر ما تم خلال الزيارة، ملاحظات العميل، الخطوات التالية وأي تفاصيل مهمة..."
-              className="min-h-45 resize-y leading-7"
+              className="min-h-40 resize-y leading-7"
               required
             />
           </CardContent>
         </Card>
 
+        {/* Section 4: Integrated Camera Capture & Photos */}
         <Card className="border-[#DCE8E5] shadow-sm">
           <CardContent className="p-5 md:p-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-xs font-bold tracking-[.13em] text-[#35766E]">٤ — توثيق بصري</p>
                 <h2 className="mt-1 text-lg font-extrabold text-[#153D3A]">صور الزيارة</h2>
-                <p className="mt-1 text-sm text-slate-500">عند الانتهاء من التقرير، التقط الصور ثم أكّد إرفاقها. حتى ٥ صور.</p>
+                <p className="mt-1 text-sm text-slate-500">التقط صوراً ميدانية للموقع أو الملاحظات مباشرة (حتى ٥ صور).</p>
               </div>
-              <span className="inline-flex h-9 items-center self-start rounded-full bg-[#EDF7F5] px-3 text-xs font-bold text-[#17675F]">
-                {photos.length}/٥ صور مرفقة
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex h-9 items-center rounded-full bg-[#EDF7F5] px-3 text-xs font-bold text-[#17675F]">
+                  {photos.length}/٥ صور مرفقة
+                </span>
+                <CameraCapture
+                  open={cameraOpen}
+                  onOpenChange={setCameraOpen}
+                  disabled={photos.length >= 5}
+                  photos={photos}
+                  onCapture={photo => {
+                    dirtyRef.current = true;
+                    setPhotos(current => [...current, photo]);
+                  }}
+                  onRemove={index => {
+                    dirtyRef.current = true;
+                    setPhotos(current => current.filter((_, photoIndex) => photoIndex !== index));
+                  }}
+                  triggerClassName="h-10 px-3.5"
+                />
+              </div>
             </div>
+
             {photos.length ? (
               <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {photos.map((photo, index) => (
@@ -564,44 +848,54 @@ export default function VisitForm() {
                     </span>
                   </div>
                 ))}
+                {photos.length < 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setCameraOpen(true)}
+                    className="flex aspect-square flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#C6DCD8] bg-[#FAFCFC] text-xs font-bold text-[#17675F] transition-colors hover:border-[#0D756B] hover:bg-[#EDF7F5]"
+                  >
+                    <Camera className="h-5 w-5" />
+                    <span>إضافة صورة</span>
+                  </button>
+                )}
               </div>
             ) : (
-              <div className="mt-5 grid place-items-center rounded-2xl border border-dashed border-[#C6DCD8] bg-[#FAFCFC] py-8 text-center">
-                <ImagePlus className="h-6 w-6 text-[#78A7A0]" />
-                <p className="mt-2 text-sm text-slate-500">لا توجد صور مرفقة حتى الآن</p>
-              </div>
+              <button
+                type="button"
+                onClick={() => setCameraOpen(true)}
+                className="mt-5 flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#C6DCD8] bg-[#FAFCFC] py-8 text-center transition-colors hover:border-[#0D756B] hover:bg-[#EDF7F5]/70"
+              >
+                <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#E5F3EF] text-[#0D625B]">
+                  <ImagePlus className="h-6 w-6" />
+                </span>
+                <p className="mt-3 text-sm font-bold text-[#153D3A]">اضغط هنا لالتقاط صورة من الكاميرا</p>
+                <p className="mt-1 text-xs text-slate-500">لا توجد صور مرفقة حتى الآن — يُسمح حتى ٥ صور مضغوطة تلقائياً</p>
+              </button>
             )}
           </CardContent>
         </Card>
 
-        <section className="rounded-2xl border border-[#DCE8E5] bg-[#F8FBFA] p-4" aria-label="إجراءات إنهاء التقرير">
-          <div className="flex flex-col gap-1">
-            <h2 className="font-extrabold text-[#153D3A]">إنهاء التقرير</h2>
-            <p className="text-sm text-slate-500">راجع البيانات والصور ثم أرسل التقرير.</p>
+        {/* Clean Focused Submission Footer */}
+        <section
+          className="flex flex-col gap-4 rounded-2xl border border-[#DCE8E5] bg-[#F8FBFA] p-4 sm:flex-row sm:items-center sm:justify-between"
+          aria-label="إجراءات إنهاء التقرير"
+        >
+          <div className="space-y-1">
+            <h2 className="font-extrabold text-[#153D3A]">إنهاء وإرسال التقرير</h2>
+            <p className="text-xs text-slate-500">
+              {position
+                ? `الموقع جاهز${form.city ? ` (${form.city}${form.district ? ` — ${form.district}` : ""})` : ""} • ${photos.length} صور مرفقة`
+                : "بانتظار التقاط موقع الـ GPS لتوثيق الزيارة"}
+            </p>
           </div>
-          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:justify-end">
-            <CameraCapture
-              disabled={photos.length >= 5}
-              photos={photos}
-              onCapture={photo => {
-                dirtyRef.current = true;
-                setPhotos(current => [...current, photo]);
-              }}
-              onRemove={index => {
-                dirtyRef.current = true;
-                setPhotos(current => current.filter((_, photoIndex) => photoIndex !== index));
-              }}
-              triggerClassName="w-full sm:w-auto"
-            />
-            <Button
-              type="submit"
-              disabled={createVisit.isPending || locating}
-              className="h-12 w-full bg-[#0D625B] px-7 text-base hover:bg-[#094D48] sm:w-auto"
-            >
-              {createVisit.isPending ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="ml-2 h-4 w-4" />}
-              {createVisit.isPending ? "جارٍ إرسال التقرير" : "إرسال التقرير"}
-            </Button>
-          </div>
+          <Button
+            type="submit"
+            disabled={createVisit.isPending || locating}
+            className="h-12 w-full bg-[#0D625B] px-8 text-base font-bold shadow-[0_12px_28px_-14px_rgba(13,98,91,.65)] hover:bg-[#094D48] sm:w-auto"
+          >
+            {createVisit.isPending ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="ml-2 h-4 w-4" />}
+            {createVisit.isPending ? "جارٍ إرسال التقرير..." : "إرسال التقرير"}
+          </Button>
         </section>
       </form>
       <PhotoLightbox

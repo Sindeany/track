@@ -12,6 +12,8 @@ type CameraCaptureProps = {
   onRemove?: (index: number) => void;
   maximumPhotos?: number;
   triggerClassName?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function getCameraUnavailableMessage(mediaDevices?: Pick<MediaDevices, "getUserMedia"> | null) {
@@ -78,10 +80,24 @@ function getDevelopmentCameraPreview(mode: "review" | "capture" | null) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export default function CameraCapture({ disabled, onCapture, photos = [], onRemove, maximumPhotos = 5, triggerClassName }: CameraCaptureProps) {
+export default function CameraCapture({
+  disabled,
+  onCapture,
+  photos = [],
+  onRemove,
+  maximumPhotos = 5,
+  triggerClassName,
+  open: controlledOpen,
+  onOpenChange,
+}: CameraCaptureProps) {
   const developmentCameraMode = getDevelopmentCameraMode();
   const developmentPreviewPhoto = getDevelopmentCameraPreview(developmentCameraMode);
-  const [open, setOpen] = useState(() => Boolean(developmentCameraMode));
+  const [internalOpen, setInternalOpen] = useState(() => Boolean(developmentCameraMode));
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (nextOpen: boolean) => {
+    setInternalOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  };
   const [starting, setStarting] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const [pendingPhoto, setPendingPhoto] = useState<string | null>(() => developmentPreviewPhoto);

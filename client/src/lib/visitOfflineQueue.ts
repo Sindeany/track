@@ -6,6 +6,8 @@ export type VisitDraftPayload = {
   employeeRole: string;
   phone: string;
   address: string;
+  city?: string;
+  district?: string;
   visitPurpose: keyof typeof purposeLabels;
   report: string;
   photos: string[];
@@ -20,6 +22,8 @@ export type PendingVisitRecord = {
     employeeRole: string;
     phone: string;
     address: string;
+    city?: string;
+    district?: string;
     visitPurpose: keyof typeof purposeLabels;
     report: string;
     latitude: number;

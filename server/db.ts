@@ -1,4 +1,4 @@
-import { and, asc, count, countDistinct, desc, eq, inArray, like, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, like, lte, or, sql, type SQL } from "drizzle-orm";
 import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
 import mysql, { type Pool } from "mysql2/promise";
 import {
@@ -470,6 +470,8 @@ export async function listVisitsForManager(options: VisitListOptions = {}) {
     const searchCond = or(
       like(visits.clientName, pattern),
       like(visits.address, pattern),
+      like(visits.city, pattern),
+      like(visits.district, pattern),
       like(visits.employeeName, pattern),
       like(users.name, pattern),
     );
@@ -493,6 +495,8 @@ export async function listVisitsForManager(options: VisitListOptions = {}) {
         employeeRole: visits.employeeRole,
         phone: visits.phone,
         address: visits.address,
+        city: visits.city,
+        district: visits.district,
         visitPurpose: visits.visitPurpose,
         report: visits.report,
         latitude: visits.latitude,
@@ -568,6 +572,8 @@ export async function getVisitForManager(id: number) {
       employeeRole: visits.employeeRole,
       phone: visits.phone,
       address: visits.address,
+      city: visits.city,
+      district: visits.district,
       visitPurpose: visits.visitPurpose,
       report: visits.report,
       latitude: visits.latitude,
@@ -675,4 +681,244 @@ export async function deleteClient(id: number) {
   const db = requireDb(await getDb());
   await db.delete(clients).where(eq(clients.id, id));
   return true;
+}
+
+export type MapBounds = {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+};
+
+export type MapVisitsFilterOptions = {
+  representativeId?: number;
+  city?: string;
+  district?: string;
+  purpose?: VisitPurpose;
+  dateFrom?: Date;
+  dateTo?: Date;
+  search?: string;
+  bounds?: MapBounds;
+  limit?: number;
+};
+
+const MAP_ROW_LIMIT = 1000;
+
+export async function listVisitsForManagerMap(options: MapVisitsFilterOptions = {}) {
+  const db = requireDb(await getDb());
+  const limit = Math.min(MAP_ROW_LIMIT, Math.max(1, options.limit ?? MAP_ROW_LIMIT));
+  const conditions: SQL[] = [];
+
+  if (options.representativeId) {
+    conditions.push(eq(visits.representativeId, options.representativeId));
+  }
+  if (options.purpose) {
+    conditions.push(eq(visits.visitPurpose, options.purpose));
+  }
+  if (options.city?.trim()) {
+    const cityVal = options.city.trim();
+    const cityCond = or(
+      eq(visits.city, cityVal),
+      and(isNull(visits.city), like(visits.address, `%${cityVal}%`)),
+    );
+    if (cityCond) conditions.push(cityCond);
+  }
+  if (options.district?.trim()) {
+    const districtVal = options.district.trim();
+    const districtCond = or(
+      eq(visits.district, districtVal),
+      and(isNull(visits.district), like(visits.address, `%${districtVal}%`)),
+    );
+    if (districtCond) conditions.push(districtCond);
+  }
+  if (options.dateFrom) {
+    conditions.push(gte(visits.visitedAt, options.dateFrom));
+  }
+  if (options.dateTo) {
+    conditions.push(lte(visits.visitedAt, options.dateTo));
+  }
+  if (options.search?.trim()) {
+    const pattern = `%${options.search.trim()}%`;
+    const searchCond = or(
+      like(visits.clientName, pattern),
+      like(visits.address, pattern),
+      like(visits.city, pattern),
+      like(visits.district, pattern),
+      like(visits.employeeName, pattern),
+      like(users.name, pattern),
+    );
+    if (searchCond) conditions.push(searchCond);
+  }
+  if (options.bounds) {
+    const { north, south, east, west } = options.bounds;
+    conditions.push(sql`CAST(${visits.latitude} AS DOUBLE) >= ${south}`);
+    conditions.push(sql`CAST(${visits.latitude} AS DOUBLE) <= ${north}`);
+    if (west <= east) {
+      conditions.push(sql`CAST(${visits.longitude} AS DOUBLE) >= ${west}`);
+      conditions.push(sql`CAST(${visits.longitude} AS DOUBLE) <= ${east}`);
+    } else {
+      const wrapCond = or(
+        sql`CAST(${visits.longitude} AS DOUBLE) >= ${west}`,
+        sql`CAST(${visits.longitude} AS DOUBLE) <= ${east}`,
+      );
+      if (wrapCond) conditions.push(wrapCond);
+    }
+  }
+
+  const whereClause = conditions.length ? and(...conditions) : undefined;
+
+  const [countResult, rows] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(visits)
+      .innerJoin(users, eq(visits.representativeId, users.id))
+      .where(whereClause),
+    db
+      .select({
+        id: visits.id,
+        representativeId: visits.representativeId,
+        representativeName: users.name,
+        representativeOpenId: users.openId,
+        clientName: visits.clientName,
+        employeeName: visits.employeeName,
+        phone: visits.phone,
+        address: visits.address,
+        city: visits.city,
+        district: visits.district,
+        visitPurpose: visits.visitPurpose,
+        latitude: visits.latitude,
+        longitude: visits.longitude,
+        locationAccuracy: visits.locationAccuracy,
+        visitedAt: visits.visitedAt,
+      })
+      .from(visits)
+      .innerJoin(users, eq(visits.representativeId, users.id))
+      .where(whereClause)
+      .orderBy(desc(visits.visitedAt))
+      .limit(limit),
+  ]);
+
+  const ids = rows.map(row => row.id);
+  const photoCountsMap = new Map<number, number>();
+  if (ids.length > 0) {
+    const photoAgg = await db
+      .select({ visitId: visitPhotos.visitId, total: count() })
+      .from(visitPhotos)
+      .where(inArray(visitPhotos.visitId, ids))
+      .groupBy(visitPhotos.visitId);
+    for (const row of photoAgg) {
+      photoCountsMap.set(row.visitId, Number(row.total ?? 0));
+    }
+  }
+
+  const items = rows.map(row => ({
+    ...row,
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    photoCount: photoCountsMap.get(row.id) ?? 0,
+  }));
+
+  const totalMatching = Number(countResult[0]?.total ?? 0);
+
+  return {
+    items,
+    totalMatching,
+    truncated: totalMatching > items.length,
+  };
+}
+
+export async function getManagerMapFilters(options?: { city?: string }) {
+  const db = requireDb(await getDb());
+  const cityFilter = options?.city?.trim();
+
+  const districtConditions: SQL[] = [isNotNull(visits.district), sql`${visits.district} <> ''`];
+  if (cityFilter) {
+    districtConditions.push(eq(visits.city, cityFilter));
+  }
+
+  const [repRows, cityRows, districtRows, unclassifiedResult] = await Promise.all([
+    db
+      .select({
+        id: users.id,
+        name: users.name,
+        openId: users.openId,
+        role: users.role,
+        visitCount: count(visits.id),
+      })
+      .from(users)
+      .leftJoin(visits, eq(visits.representativeId, users.id))
+      .groupBy(users.id)
+      .orderBy(desc(count(visits.id)), asc(users.name)),
+    db
+      .select({
+        name: visits.city,
+        visitCount: count(),
+      })
+      .from(visits)
+      .where(and(isNotNull(visits.city), sql`${visits.city} <> ''`))
+      .groupBy(visits.city)
+      .orderBy(desc(count()), asc(visits.city)),
+    db
+      .select({
+        name: visits.district,
+        visitCount: count(),
+      })
+      .from(visits)
+      .where(and(...districtConditions))
+      .groupBy(visits.district)
+      .orderBy(desc(count()), asc(visits.district)),
+    db
+      .select({ total: count() })
+      .from(visits)
+      .where(or(isNull(visits.city), eq(visits.city, ""))),
+  ]);
+
+  return {
+    representatives: repRows
+      .filter(r => r.role === "user" || Number(r.visitCount) > 0)
+      .map(r => ({
+        id: r.id,
+        name: r.name || r.openId,
+        openId: r.openId,
+        visitCount: Number(r.visitCount ?? 0),
+      })),
+    cities: cityRows
+      .filter((c): c is { name: string; visitCount: number } => Boolean(c.name))
+      .map(c => ({ name: c.name, visitCount: Number(c.visitCount ?? 0) })),
+    districts: districtRows
+      .filter((d): d is { name: string; visitCount: number } => Boolean(d.name))
+      .map(d => ({ name: d.name, visitCount: Number(d.visitCount ?? 0) })),
+    unclassifiedCount: Number(unclassifiedResult[0]?.total ?? 0),
+  };
+}
+
+export async function listUnclassifiedVisits(limit = 20) {
+  const db = requireDb(await getDb());
+  return db
+    .select({
+      id: visits.id,
+      latitude: visits.latitude,
+      longitude: visits.longitude,
+      address: visits.address,
+      city: visits.city,
+      district: visits.district,
+    })
+    .from(visits)
+    .where(or(isNull(visits.city), eq(visits.city, "")))
+    .orderBy(desc(visits.visitedAt))
+    .limit(Math.min(50, Math.max(1, limit)));
+}
+
+export async function updateVisitLocationMeta(
+  visitId: number,
+  meta: { city: string | null; district: string | null },
+) {
+  const db = requireDb(await getDb());
+  await db
+    .update(visits)
+    .set({
+      city: meta.city,
+      district: meta.district,
+    })
+    .where(eq(visits.id, visitId));
 }

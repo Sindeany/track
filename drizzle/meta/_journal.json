@@ -43,6 +43,13 @@
       "when": 1794927534217,
       "tag": "0005_session_version",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1795305480378,
+      "tag": "0006_visit_city_district",
+      "breakpoints": true
     }
   ]
 }

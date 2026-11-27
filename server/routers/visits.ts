@@ -4,15 +4,20 @@ import {
   addVisitComment,
   deleteVisit,
   getDb,
+  getManagerMapFilters,
   getManagerVisitsSummary,
   getVisitForManager,
   getVisitForRepresentative,
   listAllVisitsForExport,
+  listUnclassifiedVisits,
   listVisitsForManager,
+  listVisitsForManagerMap,
   listVisitsForRepresentative,
+  updateVisitLocationMeta,
   upsertClientFromVisit,
 } from "../db";
 import { visitPhotos, visits } from "../../drizzle/schema";
+import { reverseGeocodeDetails, reverseGeocodeLocation } from "../_core/geocoding";
 import { storageDelete, storagePut } from "../storage";
 import { adminProcedure, protectedProcedure, router } from "../_core/trpc";
 
@@ -25,6 +30,8 @@ export const visitCreateSchema = z
     employeeRole: z.string().trim().min(2, "أدخل دور الموظف.").max(180),
     phone: z.string().trim().min(6, "أدخل رقم هاتف صالحًا.").max(32),
     address: z.string().trim().min(5, "أدخل عنوان الزيارة.").max(3000),
+    city: z.string().trim().max(120).optional(),
+    district: z.string().trim().max(120).optional(),
     visitPurpose: z.enum(purposeValues),
     report: z.string().trim().min(10, "اكتب تقرير الزيارة.").max(10000),
     latitude: z.number().min(-90).max(90),
@@ -33,6 +40,26 @@ export const visitCreateSchema = z
     photos: z.array(z.string().max(4_000_000)).max(5, "الحد الأقصى خمس صور لكل تقرير."),
   })
   .strict();
+
+export const visitMapQuerySchema = z
+  .object({
+    representativeId: z.number().int().positive().optional(),
+    city: z.string().trim().max(120).optional(),
+    district: z.string().trim().max(120).optional(),
+    purpose: z.enum(purposeValues).optional(),
+    dateFrom: z.string().datetime().optional(),
+    dateTo: z.string().datetime().optional(),
+    search: z.string().trim().max(120).optional(),
+    bounds: z
+      .object({
+        north: z.number().min(-90).max(90),
+        south: z.number().min(-90).max(90),
+        east: z.number().min(-180).max(180),
+        west: z.number().min(-180).max(180),
+      })
+      .optional(),
+  })
+  .optional();
 
 export const visitListQuerySchema = z
   .object({
@@ -61,6 +88,14 @@ export function cameraJpegToBuffer(dataUrl: string) {
 }
 
 export const visitsRouter = router({
+  resolveLocation: protectedProcedure
+    .input(
+      z.object({
+        latitude: z.number().min(-90).max(90),
+        longitude: z.number().min(-180).max(180),
+      }),
+    )
+    .query(({ input }) => reverseGeocodeDetails(input.latitude, input.longitude)),
   mine: protectedProcedure
     .input(visitListQuerySchema)
     .query(({ ctx, input }) => listVisitsForRepresentative(ctx.user.id, input ?? {})),
@@ -81,6 +116,14 @@ export const visitsRouter = router({
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة حاليًا." });
     }
 
+    let resolvedCity = input.city?.trim() || null;
+    let resolvedDistrict = input.district?.trim() || null;
+    if (!resolvedCity || !resolvedDistrict) {
+      const geo = await reverseGeocodeLocation(input.latitude, input.longitude, input.address);
+      resolvedCity = resolvedCity ?? geo.city;
+      resolvedDistrict = resolvedDistrict ?? geo.district;
+    }
+
     const uploadedKeys: string[] = [];
     let visitId: number;
 
@@ -93,6 +136,8 @@ export const visitsRouter = router({
           employeeRole: input.employeeRole,
           phone: input.phone,
           address: input.address,
+          city: resolvedCity,
+          district: resolvedDistrict,
           visitPurpose: input.visitPurpose,
           report: input.report,
           latitude: input.latitude.toFixed(7),
@@ -141,6 +186,50 @@ export const visitsRouter = router({
     return { id: visitId, capturedAt };
   }),
   managerSummary: adminProcedure.query(() => getManagerVisitsSummary()),
+  managerMap: adminProcedure.input(visitMapQuerySchema).query(({ input }) =>
+    listVisitsForManagerMap({
+      representativeId: input?.representativeId,
+      city: input?.city,
+      district: input?.district,
+      purpose: input?.purpose,
+      dateFrom: input?.dateFrom ? new Date(input.dateFrom) : undefined,
+      dateTo: input?.dateTo ? new Date(input.dateTo) : undefined,
+      search: input?.search,
+      bounds: input?.bounds,
+    }),
+  ),
+  managerMapFilters: adminProcedure
+    .input(z.object({ city: z.string().trim().max(120).optional() }).optional())
+    .query(({ input }) => getManagerMapFilters(input)),
+  backfillLocations: adminProcedure
+    .input(z.object({ limit: z.number().int().min(1).max(25).default(15) }).optional())
+    .mutation(async ({ input }) => {
+      const pending = await listUnclassifiedVisits(input?.limit ?? 15);
+      let updated = 0;
+
+      for (let i = 0; i < pending.length; i += 1) {
+        const visit = pending[i];
+        const lat = Number(visit.latitude);
+        const lng = Number(visit.longitude);
+        const geo = await reverseGeocodeLocation(lat, lng, visit.address, { timeoutMs: 4000 });
+
+        if (geo.city || geo.district) {
+          await updateVisitLocationMeta(visit.id, geo);
+          updated += 1;
+        }
+        // Respect Nominatim rate limit (1 req/sec) between batch entries
+        if (i < pending.length - 1 && process.env.NODE_ENV !== "test") {
+          await new Promise(resolve => setTimeout(resolve, 1050));
+        }
+      }
+
+      const filtersAfter = await getManagerMapFilters();
+      return {
+        processed: pending.length,
+        updated,
+        remaining: filtersAfter.unclassifiedCount,
+      };
+    }),
   managerList: adminProcedure
     .input(visitListQuerySchema)
     .query(({ input }) => listVisitsForManager(input ?? {})),

@@ -12,6 +12,7 @@ const ManagerClients = lazy(() => import("./pages/ManagerClients"));
 const ManagerDashboard = lazy(() => import("./pages/ManagerDashboard"));
 const ManagerReportDetail = lazy(() => import("./pages/ManagerReportDetail"));
 const ManagerStaff = lazy(() => import("./pages/ManagerStaff"));
+const ManagerVisitsMap = lazy(() => import("./pages/ManagerVisitsMap"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const ReportDetail = lazy(() => import("./pages/ReportDetail"));
 const ReportsHistory = lazy(() => import("./pages/ReportsHistory"));
@@ -40,6 +41,7 @@ function Router() {
         <Route path="/reports/new" component={VisitForm} />
         <Route path="/reports/:id" component={ReportDetail} />
         <Route path="/manager" component={ManagerDashboard} />
+        <Route path="/manager/map" component={ManagerVisitsMap} />
         <Route path="/manager/staff" component={ManagerStaff} />
         <Route path="/manager/clients" component={ManagerClients} />
         <Route path="/manager/reports/:id" component={ManagerReportDetail} />
