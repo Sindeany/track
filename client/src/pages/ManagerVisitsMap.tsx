@@ -14,13 +14,16 @@ import { managerNavigation, representativeNavigation } from "@/lib/navigation";
 import { trpc } from "@/lib/trpc";
 import { formatDateTime, purposeLabels } from "@/lib/visits";
 import {
+  ArrowRight,
   Building2,
   CalendarDays,
   Compass,
+  CreditCard,
   ExternalLink,
   FilterX,
   ListFilter,
   Loader2,
+  Lock,
   MapPin,
   MapPinned,
   Navigation,
@@ -34,6 +37,10 @@ import {
 import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
+
+// TEMPORARY LOCK: غيّر هذه القيمة إلى false لإعادة تفعيل قسم خريطة الزيارات بالكامل لاحقاً.
+const MAP_SUBSCRIPTION_LOCKED = true;
+const MAP_SUBSCRIPTION_URL = "https://www.esri.com/ar-sa/arcgis/products/how-to-buy";
 
 type PurposeFilter = "all" | keyof typeof purposeLabels;
 type DatePreset = "all" | "today" | "7d" | "month" | "custom";
@@ -114,7 +121,7 @@ export default function ManagerVisitsMap() {
 
   const { data: filterOptions } = trpc.visits.managerMapFilters.useQuery(
     { city: city !== "all" ? city : undefined },
-    { enabled: user?.role === "admin" },
+    { enabled: user?.role === "admin" && !MAP_SUBSCRIPTION_LOCKED },
   );
 
   const { data: mapData, isLoading, isFetching, error } = trpc.visits.managerMap.useQuery(
@@ -128,7 +135,7 @@ export default function ManagerVisitsMap() {
       search: debouncedSearch || undefined,
       bounds: activeBounds,
     },
-    { enabled: user?.role === "admin" },
+    { enabled: user?.role === "admin" && !MAP_SUBSCRIPTION_LOCKED },
   );
 
   const backfillMutation = trpc.visits.backfillLocations.useMutation({
@@ -259,6 +266,153 @@ export default function ManagerVisitsMap() {
             </p>
           </CardContent>
         </Card>
+      </DashboardLayout>
+    );
+  }
+
+  if (MAP_SUBSCRIPTION_LOCKED) {
+    return (
+      <DashboardLayout
+        title="خريطة الزيارات التفاعلية"
+        subtitle="تتبع التغطية الجغرافية للمدن والأحياء ومسارات المناديب"
+        navigation={managerNavigation}
+      >
+        <div className="relative min-h-[640px] overflow-hidden rounded-3xl border border-[#DCE8E5] bg-[#EDF3F2]">
+          {/* Blurred background preview (no external map tile requests while disabled) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none select-none space-y-4 p-4 opacity-70 blur-[6px]"
+          >
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {["الزيارات على الخريطة", "المدن / الأحياء المغطاة", "العملاء ضمن النطاق", "المناديب النشطون"].map(
+                label => (
+                  <div
+                    key={label}
+                    className="rounded-2xl border border-[#DCE8E5] bg-white p-4 shadow-sm"
+                  >
+                    <p className="text-xs font-semibold text-slate-400">{label}</p>
+                    <p className="mt-2 h-7 w-16 rounded-lg bg-slate-200/80" />
+                  </div>
+                ),
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-[#DCE8E5] bg-white p-4 shadow-sm">
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <div key={idx} className="h-10 rounded-xl bg-slate-100" />
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_330px]">
+              <div className="relative h-[460px] overflow-hidden rounded-2xl border border-[#DCE8E5] bg-[#DFECE9]">
+                <svg
+                  className="h-full w-full text-[#B9D5CF]"
+                  viewBox="0 0 800 500"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path d="M0 120 Q 220 90 420 180 T 800 140" stroke="currentColor" strokeWidth="10" />
+                  <path d="M80 0 Q 170 210 140 500" stroke="currentColor" strokeWidth="8" />
+                  <path d="M460 0 Q 430 230 560 500" stroke="currentColor" strokeWidth="9" />
+                  <path d="M0 360 Q 320 310 600 390 T 800 340" stroke="currentColor" strokeWidth="7" />
+                  <circle cx="240" cy="180" r="18" fill="#0D625B" opacity="0.7" />
+                  <circle cx="430" cy="240" r="24" fill="#104946" opacity="0.75" />
+                  <circle cx="560" cy="170" r="16" fill="#2563EB" opacity="0.65" />
+                  <circle cx="330" cy="330" r="16" fill="#D97706" opacity="0.65" />
+                  <circle cx="620" cy="340" r="20" fill="#0D756B" opacity="0.7" />
+                </svg>
+              </div>
+              <div className="hidden space-y-3 rounded-2xl border border-[#DCE8E5] bg-white p-4 lg:block">
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <div key={idx} className="h-18 rounded-xl bg-slate-100" />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Frosted Glass Subscription Lock Overlay */}
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#F4F7F7]/65 p-4 backdrop-blur-sm sm:p-6">
+            <Card className="w-full max-w-lg overflow-hidden border border-[#CBE0DC] bg-white/95 shadow-[0_24px_60px_-24px_rgba(16,73,70,0.45)]">
+              <div className="h-1.5 w-full bg-gradient-to-l from-[#104946] via-[#0D756B] to-[#D8FFB6]" />
+              <CardContent className="p-6 text-center sm:p-8">
+                <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#104946] text-[#D8FFB6] shadow-md">
+                  <MapPinned className="h-8 w-8" />
+                  <span className="absolute -bottom-1.5 -left-1.5 grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-amber-500 text-white shadow">
+                    <Lock className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+
+                <Badge className="mt-5 border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-50">
+                  الخدمة غير مفعّلة حالياً
+                </Badge>
+
+                <h2 className="mt-3 text-xl font-black text-[#153D3A] sm:text-2xl">
+                  تم تعطيل قسم خريطة الزيارات
+                </h2>
+
+                <p className="mt-3 text-sm leading-7 text-slate-600">
+                  تعذّر فتح الخريطة التفاعلية لعدم وجود اشتراك فعّال في خدمة الخرائط، أو بسبب انتهاء صلاحية الاشتراك الحالي.
+                </p>
+
+                <div className="mt-5 rounded-2xl border border-[#DCE8E5] bg-[#F6FAF9] p-4 text-right text-xs text-slate-700">
+                  <p className="mb-2 font-extrabold text-[#153D3A]">
+                    بادر بالاشتراك أو التجديد للاستفادة الفورية من:
+                  </p>
+                  <ul className="space-y-1.5 text-slate-600">
+                    <li className="flex items-center gap-2">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0D756B]" />
+                      <span>استعراض جميع مواقع الزيارات على خريطة تفاعلية عالية الدقة.</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0D756B]" />
+                      <span>الفلترة والبحث الفوري حسب المدينة، الحي، والمندوب.</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0D756B]" />
+                      <span>تتبع خط مسار كل مندوب ميدانياً بالترتيب الزمني.</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="mt-6 flex flex-col gap-2.5">
+                  <Button
+                    asChild
+                    size="lg"
+                    className="h-12 w-full gap-2 rounded-xl bg-[#104946] text-base font-extrabold text-[#D8FFB6] shadow-[0_14px_30px_-14px_rgba(16,73,70,0.7)] transition-all hover:bg-[#0B3A38]"
+                  >
+                    <a
+                      href={MAP_SUBSCRIPTION_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <CreditCard className="h-5 w-5" />
+                      <span>اشترك الآن لتفعيل خريطة الزيارات</span>
+                      <ExternalLink className="h-4 w-4 opacity-80" />
+                    </a>
+                  </Button>
+
+                  <Button
+                    asChild
+                    variant="ghost"
+                    size="sm"
+                    className="mt-1 gap-1.5 text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-[#153D3A]"
+                  >
+                    <Link href="/manager">
+                      <ArrowRight className="h-3.5 w-3.5" />
+                      <span>العودة إلى لوحة المتابعة</span>
+                    </Link>
+                  </Button>
+                </div>
+
+                <p className="mt-4 text-[11px] text-slate-400">
+                  سيتم تحويلك إلى صفحة باقات واشتراكات Esri ArcGIS الرسمية لإتمام الاشتراك.
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
       </DashboardLayout>
     );
   }
